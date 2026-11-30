@@ -5,6 +5,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-11-30
+
+First stable release. CipherCheck has been through nine incremental releases of the
+command-line tool, the desktop app, and progressively richer auditing (CSV/password-manager
+import, policies, personal and organisational checks, comparisons, remediation, and now a
+grade and staleness/2FA awareness) without a breaking change to the CLI or report formats,
+so this tag simply marks that the project is considered stable for everyday use.
+
 ### Added
 - **Secure deletion of the source file:** a *Delete source file securely* button (and `--delete-source` on the CLI) overwrites the audited file with random bytes and deletes it, after a confirmation in the app. Best-effort (modern SSDs and filesystems can still retain data), but much better than a plain delete, for a password-manager export you no longer need on disk.
 - **Audit grade:** every audit now also gets a quick A-F grade (mostly the share of strong passwords, averaged with the policy pass rate when one was checked), shown next to the password count and in every report format.
@@ -140,7 +148,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 - First release: entropy estimation, pattern and dictionary detection, plain-language desktop app in 9 languages (Matrix theme), command-line tool, TXT / JSON / HTML reports.
 
-[Unreleased]: https://github.com/putridpunk/CipherCheck/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/putridpunk/CipherCheck/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/putridpunk/CipherCheck/compare/v0.9.0...v1.0.0
 [0.9.0]: https://github.com/putridpunk/CipherCheck/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/putridpunk/CipherCheck/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/putridpunk/CipherCheck/compare/v0.6.3...v0.7.0

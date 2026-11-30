@@ -419,12 +419,11 @@ class GuiNewFeatureTests(unittest.TestCase):
         self.assertTrue(text.strip())
 
     def test_policy_button_cycles(self):
-        from src.gui.audit_tab import POLICY_KEYS
         tab = self.app.tabs["audit"]
         first = tab.policy_btn.cget("text")
         tab.cycle_policy()
         self.assertNotEqual(tab.policy_btn.cget("text"), first)
-        for _ in range(len(POLICY_KEYS) - 1):
+        for _ in range(len(tab._policy_keys) - 1):
             tab.cycle_policy()
         self.assertEqual(tab.policy_btn.cget("text"), first)  # back to "none" after a full cycle
 
@@ -484,8 +483,7 @@ class GuiNewFeatureTests(unittest.TestCase):
             with mock.patch("tkinter.filedialog.askopenfilename", return_value=str(path)):
                 tab.load_policy_file()
         self.assertIsNotNone(tab._custom_policy)
-        from src.gui.audit_tab import POLICY_KEYS
-        self.assertEqual(POLICY_KEYS[tab._policy_i], "custom")
+        self.assertEqual(tab._policy_keys[tab._policy_i], "custom")
         self.assertEqual(str(tab.gen_policy_btn["state"]), "normal")
 
     def test_load_policy_file_bad_json_shows_error(self):

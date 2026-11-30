@@ -7,7 +7,7 @@ import getpass
 import sys
 from pathlib import Path
 
-from . import __version__, banned, hashes, history, report
+from . import __version__, banned, config_file, hashes, history, policy_library, report
 from . import secure_delete as secure_delete_mod
 from .analyzer import analyze
 from .audit import NoPasswordColumn, audit_file
@@ -45,6 +45,13 @@ def build_parser() -> argparse.ArgumentParser:
                      help="print N freshly generated passwords (one per line) that satisfy "
                           "-P/--policy-file (or 'strong' if neither is given), for provisioning "
                           "several new accounts at once; add -r PATH for a ready-to-fill-in CSV")
+    src.add_argument("--save-policy", metavar="NAME",
+                     help="save --policy-file's policy under NAME in a small local library, "
+                          "so -P NAME then works anywhere without the file, and exit")
+    src.add_argument("--list-policies", action="store_true",
+                     help="print the names of your saved custom policies and exit")
+    src.add_argument("--delete-policy", metavar="NAME",
+                     help="remove NAME from your saved custom policies and exit")
     p.add_argument("--lang", choices=sorted(LANGUAGES), metavar="CODE",
                    help="plain-language output in this language instead of the technical English "
                         f"report ({', '.join(sorted(LANGUAGES))}); also applies to TXT reports")
@@ -60,12 +67,13 @@ def build_parser() -> argparse.ArgumentParser:
                    help="flag these organisation-specific words/phrases (your company's name, "
                         "products, ...; one per line) wherever they appear in a password")
     pol = p.add_mutually_exclusive_group()
-    pol.add_argument("-P", "--policy", choices=sorted(POLICY_PRESETS), metavar="NAME",
-                     help="batch mode: check each password against a named policy "
-                          f"({', '.join(sorted(POLICY_PRESETS))}) and report pass/fail counts")
+    pol.add_argument("-P", "--policy", metavar="NAME",
+                     help="batch mode: check each password against a named policy - a preset "
+                          f"({', '.join(sorted(POLICY_PRESETS))}) or one you saved with "
+                          "--save-policy - and report pass/fail counts")
     pol.add_argument("--policy-file", type=Path, metavar="PATH",
-                     help="batch mode (or with --generate-for-policy): a custom policy as a small "
-                          "JSON file (see README) instead of a named preset")
+                     help="batch mode (or with --generate-for-policy/--generate-bulk/--save-policy): "
+                          "a custom policy as a small JSON file (see README) instead of a named preset")
     p.add_argument("--compare-with", type=Path, metavar="PATH", dest="compare_with",
                    help="batch mode: audit this file too and report whether -f's file is "
                         "better or worse (e.g. before/after a password reset)")
@@ -77,6 +85,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help="batch mode: after a successful audit, overwrite -f's file with random "
                         "bytes and delete it (best-effort; irreversible - only pass this if you "
                         "mean it, e.g. a password-manager export you no longer need on disk)")
+    p.add_argument("--fail-under-grade", metavar="LETTER", choices=list("ABCDF"),
+                   help="batch mode: exit with status 1 (after everything else runs) if the "
+                        "audit's grade is below LETTER - for gating a CI pipeline on it")
+    p.add_argument("--fail-if-policy-fails", action="store_true",
+                   help="batch mode: exit with status 1 (after everything else runs) if "
+                        "-P/--policy-file found any failing password - for gating a CI pipeline")
     p.add_argument("-r", "--report", type=Path, metavar="PATH", help="write a report to PATH")
     p.add_argument("--format", choices=sorted(set(report.RENDERERS) | set(report.AGG_RENDERERS)),
                    help="report format (default: from extension)")
@@ -86,11 +100,18 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _resolve_policy(args: argparse.Namespace):
-    """The Policy to use, from -P/--policy or --policy-file, or None if neither was given."""
+    """The Policy to use, from -P/--policy (a preset or a saved custom one) or
+    --policy-file, or None if none of those was given."""
     if args.policy_file:
         return load_policy_file(args.policy_file)
     if args.policy:
-        return POLICY_PRESETS[args.policy]
+        if args.policy in POLICY_PRESETS:
+            return POLICY_PRESETS[args.policy]
+        saved = policy_library.get(args.policy)
+        if saved is not None:
+            return saved
+        raise ValueError(f"unknown policy {args.policy!r} (use one of "
+                         f"{', '.join(sorted(POLICY_PRESETS) + policy_library.names())})")
     return None
 
 
@@ -103,6 +124,9 @@ def _batch(path: Path, args: argparse.Namespace) -> int:
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    if args.fail_if_policy_fails and policy is None:
+        print("warning: --fail-if-policy-fails has no effect without -P/--policy-file.",
+              file=sys.stderr)
 
     def progress(lines: int, fraction: float) -> None:
         if show:
@@ -162,6 +186,14 @@ def _batch(path: Path, args: argparse.Namespace) -> int:
             print(f"error: could not delete {path}: {exc}", file=sys.stderr)
             return 2
         print(f"Deleted (overwritten first): {path}")
+    # Gates run last, after every report/export above has already happened, so a CI
+    # pipeline failing the build still gets the full audit output and files it asked for.
+    if args.fail_under_grade and not report.grade_at_least(agg, args.fail_under_grade):
+        print(f"error: grade {agg['grade']} is below the required {args.fail_under_grade}", file=sys.stderr)
+        return 1
+    if args.fail_if_policy_fails and agg.get("policy", {}).get("failed"):
+        print(f"error: {agg['policy']['failed']} password(s) failed the policy", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -174,6 +206,37 @@ def main(argv: list[str] | None = None) -> int:
             except ValueError:
                 pass
     args = build_parser().parse_args(argv)
+    config_file.apply(args, config_file.load())
+
+    if args.list_policies:
+        saved = policy_library.names()
+        if saved:
+            print("\n".join(saved))
+        else:
+            print("No custom policies saved yet (see --save-policy).", file=sys.stderr)
+        return 0
+
+    if args.delete_policy is not None:
+        if policy_library.delete(args.delete_policy):
+            print(f"Deleted saved policy {args.delete_policy!r}.")
+            return 0
+        print(f"error: no saved policy named {args.delete_policy!r}", file=sys.stderr)
+        return 2
+
+    if args.save_policy is not None:
+        if not args.policy_file:
+            print("error: --save-policy needs --policy-file (the policy to save)", file=sys.stderr)
+            return 2
+        try:
+            policy = load_policy_file(args.policy_file)
+        except (OSError, ValueError) as exc:
+            print(f"error: could not read the policy file: {exc}", file=sys.stderr)
+            return 2
+        if not policy_library.save(args.save_policy, policy):
+            print("error: could not write to your local policy library", file=sys.stderr)
+            return 2
+        print(f"Saved policy {args.save_policy!r}; use it with -P {args.save_policy}.")
+        return 0
 
     if args.passphrase is not None:
         if not 3 <= args.passphrase <= 12:

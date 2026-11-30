@@ -76,3 +76,32 @@ class ReuseTracker:
                  for count, labels in shared_groups[:MAX_SHARED_GROUPS_REPORTED]]
         return {"exact_duplicates": exact, "similar_to_another": similar,
                 "similar_groups": len(groups), "shared_accounts": shared}
+
+
+class UsernameTracker:
+    """Which accounts use the same username/login (e.g. the same email) on different
+    sites - a correlation risk on its own, independent of any password. Never stores the
+    username itself, only which (non-secret) site labels share one."""
+
+    def __init__(self) -> None:
+        self._labels: dict[int, list[str]] = defaultdict(list)
+
+    def add(self, username: str, label: str | None) -> None:
+        if not username or not label:
+            return
+        h = stable_hash(username.strip().lower())
+        labels = self._labels[h]
+        if label not in labels and len(labels) < MAX_LABELS_PER_PASSWORD:
+            labels.append(label)
+
+    def merge(self, other: "UsernameTracker") -> None:
+        for h, labels in other._labels.items():
+            cur = self._labels[h]
+            for lbl in labels:
+                if lbl not in cur and len(cur) < MAX_LABELS_PER_PASSWORD:
+                    cur.append(lbl)
+
+    def summary(self) -> list[dict]:
+        groups = [labels for labels in self._labels.values() if len(labels) > 1]
+        groups.sort(key=lambda labels: -len(labels))
+        return [{"labels": labels} for labels in groups[:MAX_SHARED_GROUPS_REPORTED]]

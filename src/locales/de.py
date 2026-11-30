@@ -159,4 +159,12 @@ STRINGS = {
     "au_grade": "Note: {grade}",
     "au_stale": "Seit über einem Jahr nicht geändert: {n} ({pct}%)",
     "au_no_2fa": "kein 2FA",
+    "au_save_policy_btn": "AKTUELLE RICHTLINIE SPEICHERN...",
+    "dlg_policy_name": "Gib dieser Richtlinie einen Namen:",
+    "au_policy_saved": "Richtlinie als „{name}“ gespeichert.",
+    "au_policy_save_error": "Diese Richtlinie konnte nicht gespeichert werden.",
+    "au_shared_username": "[ KONTEN MIT GLEICHEM LOGIN ]",
+    "chart_fast": "Schneller Hash",
+    "chart_slow": "Langsamer Hash",
+    "chart_online": "Online-Login",
 }

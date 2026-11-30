@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import math
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog
 
 from .. import report
 from ..analyzer import analyze
-from ..friendly import explain, generate_passphrase, generate_password, strengthen
-from .theme import DARKER, DIM, PANEL
+from ..friendly import FriendlyReport, explain, generate_passphrase, generate_password, strengthen
+from .theme import DARKER, DIM, GREEN, PANEL, RED, TIP
 from .widgets import UI
+
+# A comparison chart of the three crack times is drawn on a log scale, capped at this
+# many seconds (about 32 million years): past that, more strength just fills the bar.
+CHART_MAX_SECONDS = 1e15
 
 CLIPBOARD_WIPE_MS = 30_000
 
@@ -61,6 +66,8 @@ class AnalyzeTab:
         self.headline.pack(pady=(8, 2))
         self.crack = ui.label(page, size=10, color=DIM, wraplength=600, justify="center")
         self.crack.pack()
+        self.crack_chart = tk.Canvas(page, width=600, height=58, bg=PANEL, highlightthickness=0)
+        self.crack_chart.pack(pady=(6, 0))
         self.text = ui.text_view(page, pady=(10, 16))
 
     def focus(self) -> None:
@@ -172,6 +179,29 @@ class AnalyzeTab:
             self.bar.create_rectangle(i * (seg + gap), 0, i * (seg + gap) + seg, 16,
                                       fill=color if i < level * 4 else DARKER, outline="")
 
+    def _draw_crack_chart(self, r: FriendlyReport | None) -> None:
+        """A small log-scale bar chart comparing the three crack-time models, so the gap
+        between a fast and a slow hash (or an online login) is visible at a glance."""
+        c = self.crack_chart
+        c.delete("all")
+        if r is None:
+            return
+        ui = self.ui
+        fam = ui.family
+        rows = [(ui.tr("chart_fast"), r.crack_seconds, RED),
+                (ui.tr("chart_slow"), r.crack_seconds_slow, TIP),
+                (ui.tr("chart_online"), r.crack_seconds_online, GREEN)]
+        label_w, right_margin = 110, 10
+        bar_x0 = label_w
+        bar_max_w = 600 - label_w - right_margin
+        max_log = math.log10(CHART_MAX_SECONDS)
+        for i, (label, seconds, color) in enumerate(rows):
+            y = i * 18
+            frac = 0.0 if seconds <= 1 else min(1.0, math.log10(seconds + 1) / max_log)
+            width = max(2, int(bar_max_w * frac))
+            c.create_text(0, y + 9, anchor="w", text=label, fill=DIM, font=(fam, ui.size(8)))
+            c.create_rectangle(bar_x0, y + 2, bar_x0 + width, y + 16, fill=color, outline="")
+
     def refresh(self) -> None:
         ui, pw = self.ui, self.var.get()
         if not pw:
@@ -179,6 +209,7 @@ class AnalyzeTab:
             self._draw_bar(0, DIM)
             self.headline.config(text=ui.tr("idle_headline"), fg=DIM)
             self.crack.config(text="")
+            self._draw_crack_chart(None)
             ui.write(self.text, [("idle", ui.tr("idle_1")), ("idle", ""), ("idle", ui.tr("idle_2"))])
             return
         profile = [t for t in self.profile_var.get().split(",") if t.strip()] or None
@@ -191,6 +222,7 @@ class AnalyzeTab:
             ui.tr("crack_slow", time=r.crack_time_slow),
             ui.tr("crack_online", time=r.crack_time_online),
         ]))
+        self._draw_crack_chart(r)
         lines: list[tuple[str, str]] = []
         if r.bad:
             lines += [("head", ui.tr("hdr_bad"))] + [("bad", f" [-] {x}") for x in r.bad]

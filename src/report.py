@@ -166,7 +166,8 @@ def aggregate(analyses: Sequence[Summarisable], reuse: dict | None = None) -> di
 
 def aggregate_counts(n: int, labels: Counter, kinds: Counter, bits_sum: float, length_sum: int,
                      reuse: dict | None = None, policy_result: dict | None = None,
-                     worst: list[dict] | None = None, stale: int = 0) -> dict:
+                     worst: list[dict] | None = None, stale: int = 0,
+                     shared_usernames: list[dict] | None = None) -> dict:
     agg = {
         "tool": "CipherCheck",
         "version": __version__,
@@ -184,6 +185,7 @@ def aggregate_counts(n: int, labels: Counter, kinds: Counter, bits_sum: float, l
             for k, c in kinds.most_common()] if n else [],
         "worst_entries": worst or [],
         "stale": {"count": stale, "percent": round(100 * stale / n, 1) if n else 0},
+        "shared_usernames": shared_usernames or [],
     }
     if policy_result is not None:
         total = n or 1
@@ -222,6 +224,15 @@ def grade(agg: dict) -> str:
         if score >= threshold:
             return letter
     return "F"
+
+
+GRADE_ORDER = {"A": 5, "B": 4, "C": 3, "D": 2, "F": 1, "-": 0}
+
+
+def grade_at_least(agg: dict, minimum: str) -> bool:
+    """True if `agg`'s grade is at least as good as `minimum` (e.g. "C"); an empty
+    audit's placeholder grade ("-") never satisfies any real minimum."""
+    return GRADE_ORDER.get(agg.get("grade", "-"), 0) >= GRADE_ORDER.get(minimum.upper(), 0)
 
 
 def compare_aggregates(old: dict, new: dict) -> dict:
@@ -301,6 +312,11 @@ def aggregate_text(agg: dict) -> str:
         lines += ["", "Accounts that share the exact same password:"]
         for g in shared:
             lines.append(f"  {' / '.join(g['labels'])}")
+    shared_usernames = agg.get("shared_usernames", [])
+    if shared_usernames:
+        lines += ["", "Accounts that use the same username/login:"]
+        for g in shared_usernames:
+            lines.append(f"  {' / '.join(g['labels'])}")
     worst = agg.get("worst_entries", [])
     if worst:
         lines += ["", "Fix these first (weakest entries found):"]
@@ -342,6 +358,8 @@ def aggregate_csv(agg: dict) -> str:
         w.writerow(["stale_percent", stale["percent"]])
     for i, g in enumerate(agg.get("reuse", {}).get("shared_accounts", []), start=1):
         w.writerow([f"shared_password_group_{i}", " / ".join(g["labels"])])
+    for i, g in enumerate(agg.get("shared_usernames", []), start=1):
+        w.writerow([f"shared_username_group_{i}", " / ".join(g["labels"])])
     for i, entry in enumerate(agg.get("worst_entries", []), start=1):
         w.writerow([f"weakest_entry_{i}", f"[{entry['assessment']}] {entry['label']}{_entry_suffix(entry)}"])
     for p in agg.get("most_common_problems", []):
@@ -376,6 +394,10 @@ def aggregate_html(agg: dict) -> str:
     shared = reuse.get("shared_accounts", [])
     shared_html = ("<h2>Accounts that share a password</h2><ul>"
                   + "".join(f"<li>{e(' / '.join(g['labels']))}</li>" for g in shared) + "</ul>") if shared else ""
+    shared_usernames = agg.get("shared_usernames", [])
+    shared_username_html = ("<h2>Accounts that use the same username/login</h2><ul>"
+                           + "".join(f"<li>{e(' / '.join(g['labels']))}</li>" for g in shared_usernames)
+                           + "</ul>") if shared_usernames else ""
     worst = agg.get("worst_entries", [])
     worst_html = ("<h2>Fix these first</h2><ul>"
                  + "".join(f"<li><b>{e(w['label'])}</b> [{e(w['assessment'])}]: {e(_main_reason(w['kinds']))}"
@@ -409,6 +431,7 @@ Near-copies of another password (same base word): <b>{reuse.get('similar_to_anot
 <h2>Most common problems</h2><table>{probs}</table>
 {worst_html}
 {shared_html}
+{shared_username_html}
 {policy_html}
 <p><small>Generated {e(agg['generated_at'])} by CipherCheck {e(agg['version'])}.
 No passwords are stored in this summary.</small></p>
@@ -473,6 +496,10 @@ def aggregate_friendly(agg: dict, lang: str) -> str:
     if shared:
         lines += ["", t(lang, "au_shared")]
         lines += [f" [-] {' / '.join(g['labels'])}" for g in shared]
+    shared_usernames = agg.get("shared_usernames", [])
+    if shared_usernames:
+        lines += ["", t(lang, "au_shared_username")]
+        lines += [f" [-] {' / '.join(g['labels'])}" for g in shared_usernames]
     worst = agg.get("worst_entries", [])
     if worst:
         lines += ["", t(lang, "au_fix_first")]

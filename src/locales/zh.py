@@ -158,4 +158,12 @@ STRINGS = {
     "au_grade": "评级：{grade}",
     "au_stale": "超过一年未更改：{n}（{pct}%）",
     "au_no_2fa": "无 2FA",
+    "au_save_policy_btn": "保存当前策略...",
+    "dlg_policy_name": "为此策略命名：",
+    "au_policy_saved": "策略已保存为“{name}”。",
+    "au_policy_save_error": "无法保存该策略。",
+    "au_shared_username": "[ 使用相同登录名的账户 ]",
+    "chart_fast": "快速哈希",
+    "chart_slow": "慢速哈希",
+    "chart_online": "在线登录",
 }

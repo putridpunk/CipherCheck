@@ -40,6 +40,11 @@ class FriendlyReport:
     crack_time: str
     crack_time_slow: str
     crack_time_online: str
+    # Raw seconds behind the three durations above, only for drawing a comparison chart
+    # (never shown as a number on its own - the translated duration strings are for that).
+    crack_seconds: float = 0.0
+    crack_seconds_slow: float = 0.0
+    crack_seconds_online: float = 0.0
     bad: list[str] = field(default_factory=list)
     good: list[str] = field(default_factory=list)
     tips: list[str] = field(default_factory=list)
@@ -103,7 +108,8 @@ def explain(a: Analysis, lang: str = "en") -> FriendlyReport:
 
     return FriendlyReport(t(lang, f"v{level}"), color, level, t(lang, f"h{level}"),
                           duration(seconds, lang), duration(seconds_slow, lang),
-                          duration(seconds_online, lang), bad, good, list(dict.fromkeys(tips)))
+                          duration(seconds_online, lang), seconds, seconds_slow, seconds_online,
+                          bad, good, list(dict.fromkeys(tips)))
 
 
 def generate_password(length: int = 16) -> str:

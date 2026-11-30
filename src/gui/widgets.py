@@ -263,3 +263,54 @@ class UI:
         entry.select_range(0, "end")
         self.root.wait_window(top)
         return result["value"]
+
+    def ask_text(self, message_key: str, default: str = "") -> str | None:
+        """Matrix-styled text prompt (its own small window, never part of the main panel's
+        layout). Enter/OK = confirm, Esc/Cancel = cancel; returns None if cancelled or the
+        typed value is blank."""
+        top = tk.Toplevel(self.root)
+        top.title("CipherCheck")
+        top.configure(bg=GREEN)
+        top.resizable(False, False)
+        top.transient(self.root)
+        body = tk.Frame(top, bg=PANEL, padx=28, pady=22)
+        body.pack(padx=1, pady=1)
+        fam = self.family
+        msg = tk.Label(body, text=self.tr(message_key), bg=PANEL, fg=GREEN, justify="center",
+                       wraplength=int(380 * max(1.0, self.scale)), font=(fam, self.size(12), "bold"))
+        msg.pack(pady=(0, 12))
+        var = tk.StringVar(value=default)
+        entry = self.entry(body, var, 12, justify="center")
+        entry.pack(pady=(0, 18))
+        result: dict[str, str | None] = {"value": None}
+
+        def finish(ok: bool) -> None:
+            if ok:
+                text = var.get().strip()
+                result["value"] = text or None
+            top.destroy()
+
+        row = tk.Frame(body, bg=PANEL)
+        row.pack()
+        yes_btn = self.button(row, lambda: finish(True))
+        no_btn = self.button(row, lambda: finish(False))
+        for b, key in ((yes_btn, "dlg_yes"), (no_btn, "dlg_no")):
+            b.config(text=self.tr(key), font=(fam, self.size(10), "bold"), width=8)
+            b.pack(side="left", padx=8)
+        top.bind("<Return>", lambda e: finish(True))
+        top.bind("<Escape>", lambda e: finish(False))
+        top.protocol("WM_DELETE_WINDOW", lambda: finish(False))
+
+        top.update_idletasks()  # centre it over the main window
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - top.winfo_reqwidth()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - top.winfo_reqheight()) // 2
+        top.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        self.last_dialog = SimpleNamespace(top=top, yes_btn=yes_btn, no_btn=no_btn, message=msg, entry=entry)
+        try:
+            top.grab_set()
+        except tk.TclError:
+            pass  # a window manager that refuses the grab still gets a working dialog
+        entry.focus_set()
+        entry.select_range(0, "end")
+        self.root.wait_window(top)
+        return result["value"]

@@ -10,6 +10,7 @@ from tkinter import filedialog
 from .. import banned as banned_mod
 from .. import history, report
 from .. import policy as policy_mod
+from .. import policy_library
 from .. import profile as profile_mod
 from .. import secure_delete as secure_delete_mod
 from ..analyzer import LABEL_ORDER
@@ -22,7 +23,7 @@ from .widgets import UI
 
 POLL_MS = 120
 CLIPBOARD_WIPE_MS = 30_000
-POLICY_KEYS = ["none", "basic", "nist", "strong", "custom"]
+BASE_POLICY_KEYS = ["none", "basic", "nist", "strong", "custom"]
 
 
 class AuditTab:
@@ -35,7 +36,8 @@ class AuditTab:
         self._result: tuple[str, dict | None, bool] | None = None
         self._thread: threading.Thread | None = None
         self._cancel = threading.Event()
-        self._policy_i = 0  # index into POLICY_KEYS; "none" by default
+        self._policy_keys = list(BASE_POLICY_KEYS)  # extended with saved library names below
+        self._policy_i = 0  # index into self._policy_keys; "none" by default
         self._custom_policy: policy_mod.Policy | None = None
         self._banned_words: list[str] | None = None
         self._profiles: dict[str, list[str]] | None = None
@@ -56,6 +58,7 @@ class AuditTab:
         policy_row.frame.pack()
         self.policy_btn = policy_row.button(self.cycle_policy)
         self.load_policy_btn = policy_row.button(self.load_policy_file)
+        self.save_policy_btn = policy_row.button(self.save_current_policy)
         self.gen_policy_btn = policy_row.button(self.generate_for_policy)
         extra_row = ui.button_row(page)
         extra_row.frame.pack()
@@ -106,6 +109,7 @@ class AuditTab:
         self.cancel_btn.config(text=ui.tr("au_cancel"))
         self.save_btn.config(text=ui.tr("save_report"))
         self.load_policy_btn.config(text=ui.tr("au_load_policy"))
+        self.save_policy_btn.config(text=ui.tr("au_save_policy_btn"))
         self.gen_policy_btn.config(text=ui.tr("au_gen_policy_btn"))
         self.load_banned_btn.config(text=ui.tr("au_load_banned"))
         self.load_profiles_btn.config(text=ui.tr("au_load_profiles"))
@@ -113,23 +117,38 @@ class AuditTab:
         self.remediation_btn.config(text=ui.tr("au_remediation_btn"))
         self.gen_bulk_btn.config(text=ui.tr("au_gen_bulk_btn"))
         self.delete_source_btn.config(text=ui.tr("au_delete_source_btn"))
-        self._update_policy_btn()
+        self._refresh_policy_keys()
         self._sync_buttons()
         self.render()
 
+    def _refresh_policy_keys(self) -> None:
+        """Re-reads the saved-policy library (it can change between sessions, or after
+        `save_current_policy`) and keeps the current selection, clamped to what remains."""
+        current = self._policy_keys[self._policy_i] if self._policy_keys else "none"
+        self._policy_keys = BASE_POLICY_KEYS + policy_library.names()
+        self._policy_i = self._policy_keys.index(current) if current in self._policy_keys else 0
+        self._update_policy_btn()
+
     def _current_policy(self) -> policy_mod.Policy | None:
-        key = POLICY_KEYS[self._policy_i]
-        return self._custom_policy if key == "custom" else POLICY_PRESETS.get(key)
+        key = self._policy_keys[self._policy_i]
+        if key == "custom":
+            return self._custom_policy
+        if key in POLICY_PRESETS:
+            return POLICY_PRESETS[key]
+        return policy_library.get(key)
 
     def _update_policy_btn(self) -> None:
-        key = POLICY_KEYS[self._policy_i]
-        self.policy_btn.config(text=self.ui.tr("au_policy_btn", name=self.ui.tr(f"au_policy_{key}")))
-        self.gen_policy_btn.config(state="normal" if self._current_policy() else "disabled")
+        key = self._policy_keys[self._policy_i]
+        name = self.ui.tr(f"au_policy_{key}") if key in BASE_POLICY_KEYS else key
+        self.policy_btn.config(text=self.ui.tr("au_policy_btn", name=name))
+        has_policy = self._current_policy() is not None
+        self.gen_policy_btn.config(state="normal" if has_policy else "disabled")
+        self.save_policy_btn.config(state="normal" if self._custom_policy is not None else "disabled")
 
     def cycle_policy(self) -> None:
         if self.running:
             return
-        self._policy_i = (self._policy_i + 1) % len(POLICY_KEYS)
+        self._policy_i = (self._policy_i + 1) % len(self._policy_keys)
         self._update_policy_btn()
 
     def load_policy_file(self) -> None:
@@ -143,9 +162,23 @@ class AuditTab:
         except (OSError, ValueError) as exc:
             self.status.config(text=f"> {self.ui.tr('au_policy_load_error')} ({exc})", fg=RED)
             return
-        self._policy_i = POLICY_KEYS.index("custom")
+        self._policy_i = self._policy_keys.index("custom")
         self._update_policy_btn()
         self.status.config(text="> " + self.ui.tr("au_policy_loaded"), fg=GREEN)
+
+    def save_current_policy(self) -> None:
+        if self.running or self._custom_policy is None:
+            return
+        name = self.ui.ask_text("dlg_policy_name")
+        if not name:
+            return
+        if not policy_library.save(name, self._custom_policy):
+            self.status.config(text=f"> {self.ui.tr('au_policy_save_error')}", fg=RED)
+            return
+        self._refresh_policy_keys()
+        self._policy_i = self._policy_keys.index(name)
+        self._update_policy_btn()
+        self.status.config(text="> " + self.ui.tr("au_policy_saved", name=name), fg=GREEN)
 
     def generate_for_policy(self) -> None:
         pol = self._current_policy()
@@ -257,6 +290,7 @@ class AuditTab:
         self.choose_btn.config(state="disabled" if busy else "normal")
         self.policy_btn.config(state="disabled" if busy else "normal")
         self.load_policy_btn.config(state="disabled" if busy else "normal")
+        self.save_policy_btn.config(state="disabled" if busy or self._custom_policy is None else "normal")
         self.gen_policy_btn.config(state="disabled" if busy or not self._current_policy() else "normal")
         self.load_banned_btn.config(state="disabled" if busy else "normal")
         self.load_profiles_btn.config(state="disabled" if busy else "normal")
@@ -443,6 +477,11 @@ class AuditTab:
         if shared:
             lines.append(("head", ui.tr("au_shared")))
             for g in shared:
+                lines.append(("bad", " [-] " + " / ".join(g["labels"])))
+        shared_usernames = agg.get("shared_usernames", [])
+        if shared_usernames:
+            lines.append(("head", ui.tr("au_shared_username")))
+            for g in shared_usernames:
                 lines.append(("bad", " [-] " + " / ".join(g["labels"])))
         worst = agg.get("worst_entries", [])
         if worst:

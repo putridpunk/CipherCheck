@@ -13,7 +13,9 @@ dashboard can say *which* accounts to fix, not just how many; it is also used, i
 per-account profiles file was given, to flag a password built from that one account's
 own personal information. A column that looks like a two-factor/TOTP flag raises the
 priority of a weak entry that does not have it; a column that looks like a last-changed
-date flags a password that has gone stale, independent of its strength.
+date flags a password that has gone stale, independent of its strength; a column that
+looks like a username/login flags accounts that reuse the same one on different sites -
+a correlation risk on its own, regardless of the password.
 """
 
 from __future__ import annotations
@@ -31,7 +33,7 @@ from pathlib import Path
 from . import policy as policy_mod
 from . import report
 from .analyzer import analyze
-from .reuse import ReuseTracker
+from .reuse import ReuseTracker, UsernameTracker
 
 CHUNK_LINES = 4000
 MAX_WORKERS = 8
@@ -50,6 +52,7 @@ _DATE_FORMATS = ("%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S"
 # Column names (lower-case) a password-manager export is likely to use.
 PASSWORD_HEADERS = ("password", "login_password", "pass", "pwd", "passwd")
 LABEL_HEADERS = ("name", "site", "url", "login_uri", "title", "hostname", "domain", "account")
+USERNAME_HEADERS = ("username", "login", "user", "email", "login_username", "userid")
 TWOFA_HEADERS = ("totp", "login_totp", "2fa", "mfa", "otp", "otp_secret")
 DATE_HEADERS = ("last_modified", "modified", "updated", "changed", "password_changed", "last_changed")
 
@@ -69,6 +72,7 @@ class RowInfo:
     label: str | None = None
     has_2fa: bool | None = None
     age_days: int | None = None
+    username: str | None = None
 
 
 EMPTY_ROW_INFO = RowInfo()
@@ -121,6 +125,7 @@ class ChunkStats:
     length: int
     reuse: ReuseTracker
     worst: WorstTracker
+    usernames: UsernameTracker
     stale: int = 0
     policy_passed: int = 0
     policy_failed: int = 0
@@ -134,6 +139,7 @@ class ChunkStats:
         self.length += other.length
         self.reuse.merge(other.reuse)
         self.worst.merge(other.worst)
+        self.usernames.merge(other.usernames)
         self.stale += other.stale
         self.policy_passed += other.policy_passed
         self.policy_failed += other.policy_failed
@@ -141,7 +147,7 @@ class ChunkStats:
 
 
 def _empty_stats() -> ChunkStats:
-    return ChunkStats(0, Counter(), Counter(), 0.0, 0, ReuseTracker(), WorstTracker())
+    return ChunkStats(0, Counter(), Counter(), 0.0, 0, ReuseTracker(), WorstTracker(), UsernameTracker())
 
 
 def analyze_chunk(lines: list[tuple[bytes, RowInfo]], policy: policy_mod.Policy | None = None,
@@ -162,6 +168,8 @@ def analyze_chunk(lines: list[tuple[bytes, RowInfo]], policy: policy_mod.Policy 
         stats.reuse.add(pw, info.label)
         if info.label:
             stats.worst.add(info.label, a.label, a.pattern_kinds, info.has_2fa)
+        if info.username:
+            stats.usernames.add(info.username, info.label)
         if info.age_days is not None and info.age_days > STALE_DAYS_DEFAULT:
             stats.stale += 1
         if policy is not None:
@@ -201,6 +209,7 @@ class Columns:
     label: int | None = None
     twofa: int | None = None
     date: int | None = None
+    username: int | None = None
 
 
 def _detect_columns(header: list[str]) -> Columns:
@@ -215,7 +224,10 @@ def _detect_columns(header: list[str]) -> Columns:
     if twofa is not None:
         taken.add(twofa)
     date = _best_column(header, DATE_HEADERS, ("modified", "updated", "changed", "date"), taken)
-    return Columns(password, label, twofa, date)
+    if date is not None:
+        taken.add(date)
+    username = _best_column(header, USERNAME_HEADERS, ("username", "login", "user", "email"), taken)
+    return Columns(password, label, twofa, date, username)
 
 
 def _parse_2fa(value: str) -> bool:
@@ -284,7 +296,9 @@ def _csv_lines(path: Path, cols: Columns, dialect: type[csv.Dialect] | csv.Diale
                           if cols.twofa is not None and cols.twofa < len(row) else None)
                 age_days = (_parse_age_days(row[cols.date], now)
                            if cols.date is not None and cols.date < len(row) else None)
-                info = RowInfo(label or None, has_2fa, age_days)
+                username = (row[cols.username].strip()
+                           if cols.username is not None and cols.username < len(row) else None)
+                info = RowInfo(label or None, has_2fa, age_days, username or None)
                 yield row[cols.password].encode("utf-8", "replace") + b"\n", info, consumed
 
 
@@ -397,7 +411,7 @@ def audit_file(path: str | Path, *, workers: int | None = None, progress: Progre
         }
     return report.aggregate_counts(total.n, total.labels, total.kinds, total.bits, total.length,
                                    total.reuse.summary(), policy_result, total.worst.summary(),
-                                   total.stale)
+                                   total.stale, total.usernames.summary())
 
 
 __all__ = ["audit_file", "default_workers", "NoPasswordColumn"]

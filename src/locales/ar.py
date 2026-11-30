@@ -166,4 +166,12 @@ STRINGS = {
     "au_grade": "الدرجة: {grade}",
     "au_stale": "لم تُغيَّر منذ أكثر من عام: {n} ({pct}%)",
     "au_no_2fa": "بلا 2FA",
+    "au_save_policy_btn": "حفظ السياسة الحالية...",
+    "dlg_policy_name": "أعطِ هذه السياسة اسمًا:",
+    "au_policy_saved": "تم حفظ السياسة باسم \"{name}\".",
+    "au_policy_save_error": "تعذّر حفظ هذه السياسة.",
+    "au_shared_username": "[ حسابات بنفس اسم تسجيل الدخول ]",
+    "chart_fast": "تجزئة سريعة",
+    "chart_slow": "تجزئة بطيئة",
+    "chart_online": "تسجيل دخول عبر الإنترنت",
 }

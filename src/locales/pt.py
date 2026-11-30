@@ -159,4 +159,12 @@ STRINGS = {
     "au_grade": "Nota: {grade}",
     "au_stale": "Não alterada há mais de um ano: {n} ({pct}%)",
     "au_no_2fa": "sem 2FA",
+    "au_save_policy_btn": "GUARDAR POLÍTICA ATUAL...",
+    "dlg_policy_name": "Dá um nome a esta política:",
+    "au_policy_saved": "Política guardada como \"{name}\".",
+    "au_policy_save_error": "Não foi possível guardar essa política.",
+    "au_shared_username": "[ CONTAS COM O MESMO LOGIN ]",
+    "chart_fast": "Hash rápido",
+    "chart_slow": "Hash lento",
+    "chart_online": "Login online",
 }

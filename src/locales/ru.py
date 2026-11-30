@@ -163,4 +163,12 @@ STRINGS = {
     "au_grade": "Оценка: {grade}",
     "au_stale": "Не менялся больше года: {n} ({pct}%)",
     "au_no_2fa": "нет 2FA",
+    "au_save_policy_btn": "СОХРАНИТЬ ТЕКУЩУЮ ПОЛИТИКУ...",
+    "dlg_policy_name": "Дай имя этой политике:",
+    "au_policy_saved": "Политика сохранена как «{name}».",
+    "au_policy_save_error": "Не удалось сохранить эту политику.",
+    "au_shared_username": "[ УЧЁТНЫЕ ЗАПИСИ С ОДНИМ ЛОГИНОМ ]",
+    "chart_fast": "Быстрый хеш",
+    "chart_slow": "Медленный хеш",
+    "chart_online": "Онлайн-вход",
 }

@@ -5,6 +5,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **CI/CD exit codes:** `--fail-under-grade LETTER` and `--fail-if-policy-fails` make the CLI exit with status 1 (after every report/export still runs) when an audit is below a grade or a policy found a failure, so a pipeline can gate on it.
+- **A local policy library:** `--save-policy NAME` (with `--policy-file`), `--list-policies` and `--delete-policy` save a custom policy once, by name, so `-P NAME` works anywhere afterwards without the file; a *Save current policy...* button does the same in the Audit tab.
+- **A per-project defaults file:** an optional `.ciphercheck.json` (in the working directory, or your config directory) supplies defaults - policy, banned words, profiles, language, and more - for any CLI flag you did not pass yourself.
+- **A crack-time comparison chart:** the Analyze tab now also draws a small log-scale bar chart comparing the three crack-time models, so the gap between a fast hash, a slow hash and a rate-limited login is visible at a glance, not just in the numbers next to it.
+- **Shared-username detection:** if the audited CSV has a username/login column, the dashboard now also lists accounts that reuse the same one on different sites - a correlation risk on its own, independent of any password - by site name only, never the username itself.
+
 ## [1.0.0] - 2026-11-30
 
 First stable release. CipherCheck has been through nine incremental releases of the

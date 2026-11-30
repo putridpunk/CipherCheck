@@ -158,4 +158,12 @@ STRINGS = {
     "au_grade": "評価：{grade}",
     "au_stale": "1年以上変更されていません：{n}（{pct}%）",
     "au_no_2fa": "2FAなし",
+    "au_save_policy_btn": "現在のポリシーを保存...",
+    "dlg_policy_name": "このポリシーの名前：",
+    "au_policy_saved": "ポリシーを「{name}」として保存しました。",
+    "au_policy_save_error": "そのポリシーを保存できませんでした。",
+    "au_shared_username": "[ 同じログインを使っているアカウント ]",
+    "chart_fast": "高速ハッシュ",
+    "chart_slow": "低速ハッシュ",
+    "chart_online": "オンラインログイン",
 }

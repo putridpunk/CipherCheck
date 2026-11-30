@@ -162,4 +162,12 @@ STRINGS = {
     "au_grade": "Grade: {grade}",
     "au_stale": "Not changed in over a year: {n} ({pct}%)",
     "au_no_2fa": "no 2FA",
+    "au_save_policy_btn": "SAVE CURRENT POLICY...",
+    "dlg_policy_name": "Name this policy:",
+    "au_policy_saved": "Policy saved as \"{name}\".",
+    "au_policy_save_error": "Couldn't save that policy.",
+    "au_shared_username": "[ ACCOUNTS USING THE SAME LOGIN ]",
+    "chart_fast": "Fast hash",
+    "chart_slow": "Slow hash",
+    "chart_online": "Online login",
 }

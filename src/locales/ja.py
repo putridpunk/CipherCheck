@@ -150,4 +150,12 @@ STRINGS = {
     "au_compare_need_first": "先に診断を実行してから、別のファイルと比較してください。",
     "au_remediation_btn": "対応リストを書き出す",
     "au_no_remediation": "名前付きの弱い項目がありません（サイト/アカウント列のあるCSVを読み込んでください）。",
+    "au_gen_bulk_btn": "パスワードを一括生成...",
+    "au_delete_source_btn": "元のファイルを安全に削除",
+    "au_source_deleted": "元のファイルを上書きして削除しました。",
+    "dlg_bulk_count": "パスワードは何個必要ですか？",
+    "dlg_confirm_delete": "診断したファイルを上書きして完全に削除します。元に戻せません。続けますか？",
+    "au_grade": "評価：{grade}",
+    "au_stale": "1年以上変更されていません：{n}（{pct}%）",
+    "au_no_2fa": "2FAなし",
 }

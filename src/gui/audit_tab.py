@@ -11,6 +11,7 @@ from .. import banned as banned_mod
 from .. import history, report
 from .. import policy as policy_mod
 from .. import profile as profile_mod
+from .. import secure_delete as secure_delete_mod
 from ..analyzer import LABEL_ORDER
 from ..audit import NoPasswordColumn, audit_file
 from ..friendly import KEY as KIND_KEY
@@ -38,6 +39,8 @@ class AuditTab:
         self._custom_policy: policy_mod.Policy | None = None
         self._banned_words: list[str] | None = None
         self._profiles: dict[str, list[str]] | None = None
+        self._pending_path: str | None = None
+        self._loaded_path: str | None = None
         self._previous_agg: dict | None = None
 
         self.intro = ui.label(page, size=10, color=DIM, wraplength=600, justify="center")
@@ -62,6 +65,10 @@ class AuditTab:
         extra_row2.frame.pack()
         self.compare_file_btn = extra_row2.button(self.choose_compare_file)
         self.remediation_btn = extra_row2.button(self.export_remediation)
+        extra_row3 = ui.button_row(page)
+        extra_row3.frame.pack()
+        self.gen_bulk_btn = extra_row3.button(self.generate_bulk_passwords)
+        self.delete_source_btn = extra_row3.button(self.delete_source_file)
         self.status = ui.label(page, size=10, wraplength=600)
         self.status.pack(pady=(8, 0))
         self.compare = ui.label(page, size=9, color=DIM, wraplength=600, justify="center")
@@ -104,6 +111,8 @@ class AuditTab:
         self.load_profiles_btn.config(text=ui.tr("au_load_profiles"))
         self.compare_file_btn.config(text=ui.tr("au_compare_file_btn"))
         self.remediation_btn.config(text=ui.tr("au_remediation_btn"))
+        self.gen_bulk_btn.config(text=ui.tr("au_gen_bulk_btn"))
+        self.delete_source_btn.config(text=ui.tr("au_delete_source_btn"))
         self._update_policy_btn()
         self._sync_buttons()
         self.render()
@@ -209,6 +218,39 @@ class AuditTab:
             return
         self.status.config(text="> " + self.ui.tr("st_report", path=path), fg=GREEN)
 
+    def generate_bulk_passwords(self) -> None:
+        if self.running:
+            return
+        pol = self._current_policy() or POLICY_PRESETS["strong"]
+        count = self.ui.ask_number("dlg_bulk_count", default=10, minimum=1, maximum=1000)
+        if count is None:
+            return
+        passwords = policy_mod.generate_bulk(pol, count)
+        path = filedialog.asksaveasfilename(
+            defaultextension=".csv", initialfile="ciphercheck-new-passwords", filetypes=[("CSV", "*.csv")])
+        if not path:
+            return
+        try:
+            Path(path).write_text(report.bulk_passwords_csv(passwords), encoding="utf-8")
+        except OSError as exc:
+            self.status.config(text=f"> {exc}", fg=RED)
+            return
+        self.status.config(text="> " + self.ui.tr("st_report", path=path), fg=GREEN)
+
+    def delete_source_file(self) -> None:
+        if self.running or not self._loaded_path:
+            return
+        if not self.ui.ask_yes_no("dlg_confirm_delete"):
+            return
+        try:
+            secure_delete_mod.secure_delete(self._loaded_path)
+        except OSError as exc:
+            self.status.config(text=f"> {exc}", fg=RED)
+            return
+        self._loaded_path = None
+        self.status.config(text="> " + self.ui.tr("au_source_deleted"), fg=GREEN)
+        self._sync_buttons()
+
     def _sync_buttons(self) -> None:
         busy = self.running
         self.cancel_btn.config(state="normal" if busy else "disabled")
@@ -220,6 +262,8 @@ class AuditTab:
         self.load_profiles_btn.config(state="disabled" if busy else "normal")
         self.compare_file_btn.config(state="disabled" if busy else "normal")
         self.remediation_btn.config(state="disabled" if busy else "normal")
+        self.gen_bulk_btn.config(state="disabled" if busy else "normal")
+        self.delete_source_btn.config(state="disabled" if busy or not self._loaded_path else "normal")
 
     # ----- running the audit (background thread keeps the window responsive) -----
     def choose_file(self) -> None:
@@ -236,6 +280,7 @@ class AuditTab:
         if self.running:
             return
         self._lines, self._fraction, self._result = 0, 0.0, None
+        self._pending_path = path
         self._cancel = threading.Event()
         self._thread = threading.Thread(
             target=self._worker, args=(path, self._cancel, compare_only), daemon=True)
@@ -294,6 +339,7 @@ class AuditTab:
             compare_text = self._compare_text(self._previous_agg, agg)
             self._previous_agg = agg
             self._agg = agg
+            self._loaded_path = self._pending_path
             self.status.config(text="")
             hist = history.record(agg["total"], agg["average_estimated_bits"], report.weak_percent(agg))
             trend_text = self._trend_text(hist)
@@ -304,6 +350,7 @@ class AuditTab:
             self.status.config(text=self.ui.tr(key), fg=RED if kind != "cancelled" else DIM)
             if kind != "cancelled" and not compare_only:
                 self._agg = None
+                self._loaded_path = None
         self._sync_buttons()
         self.render()
 
@@ -364,7 +411,8 @@ class AuditTab:
             ui.write(self.text, [])
             return
         total = agg["total"]
-        self.total.config(text=ui.tr("au_total", n=f"{total:,}"))
+        self.total.config(text=ui.tr("au_total", n=f"{total:,}") + "   "
+                                + ui.tr("au_grade", grade=agg.get("grade", "-")))
         fam = ui.family
         top = max(agg["assessment_counts"].values()) or 1
         for i, lbl in enumerate(LABEL_ORDER):
@@ -384,6 +432,9 @@ class AuditTab:
             n = reuse.get(field, 0)
             if n:
                 lines.append(("bad", " [-] " + ui.tr(key, n=f"{n:,}", pct=f"{100 * n / total:.1f}")))
+        stale = agg.get("stale", {})
+        if stale.get("count"):
+            lines.append(("bad", " [-] " + ui.tr("au_stale", n=f"{stale['count']:,}", pct=f"{stale['percent']}")))
         if agg["pattern_counts"]:
             lines.append(("head", ui.tr("au_issues")))
             for kind, n in agg["pattern_counts"].items():
@@ -399,7 +450,8 @@ class AuditTab:
             for w in worst:
                 kinds = [k for k in w["kinds"] if k in KIND_KEY]
                 reason = ui.tr("p_" + KIND_KEY[kinds[0]]) if kinds else ""
-                lines.append(("bad", f" [-] {w['label']}: {reason}"))
+                suffix = f" ({ui.tr('au_no_2fa')})" if w.get("has_2fa") is False else ""
+                lines.append(("bad", f" [-] {w['label']}: {reason}{suffix}"))
         pol = agg.get("policy")
         if pol:
             lines.append(("head", ui.tr("au_policy_result", name=ui.tr(f"au_policy_{pol['key']}"),

@@ -151,4 +151,12 @@ STRINGS = {
     "au_compare_need_first": "Faz primeiro uma auditoria, depois compara outro ficheiro com ela.",
     "au_remediation_btn": "EXPORTAR LISTA DE CORREÇÃO",
     "au_no_remediation": "Sem entradas fracas identificadas (carrega um CSV com uma coluna de site/conta).",
+    "au_gen_bulk_btn": "GERAR SENHAS EM LOTE...",
+    "au_delete_source_btn": "APAGAR FICHEIRO DE ORIGEM COM SEGURANÇA",
+    "au_source_deleted": "Ficheiro de origem sobrescrito e apagado.",
+    "dlg_bulk_count": "De quantas senhas precisas?",
+    "dlg_confirm_delete": "Isto sobrescreve e apaga permanentemente o ficheiro que auditaste. Não pode ser desfeito. Continuar?",
+    "au_grade": "Nota: {grade}",
+    "au_stale": "Não alterada há mais de um ano: {n} ({pct}%)",
+    "au_no_2fa": "sem 2FA",
 }

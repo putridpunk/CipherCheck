@@ -166,7 +166,7 @@ def aggregate(analyses: Sequence[Summarisable], reuse: dict | None = None) -> di
 
 def aggregate_counts(n: int, labels: Counter, kinds: Counter, bits_sum: float, length_sum: int,
                      reuse: dict | None = None, policy_result: dict | None = None,
-                     worst: list[dict] | None = None) -> dict:
+                     worst: list[dict] | None = None, stale: int = 0) -> dict:
     agg = {
         "tool": "CipherCheck",
         "version": __version__,
@@ -183,6 +183,7 @@ def aggregate_counts(n: int, labels: Counter, kinds: Counter, bits_sum: float, l
              "description": PATTERN_TEXT.get(k, k), "recommendation": PATTERN_ADVICE.get(k, "")}
             for k, c in kinds.most_common()] if n else [],
         "worst_entries": worst or [],
+        "stale": {"count": stale, "percent": round(100 * stale / n, 1) if n else 0},
     }
     if policy_result is not None:
         total = n or 1
@@ -193,6 +194,7 @@ def aggregate_counts(n: int, labels: Counter, kinds: Counter, bits_sum: float, l
             "pass_percent": round(100 * policy_result["passed"] / total, 1) if n else 0,
             "reasons": policy_result["reasons"],
         }
+    agg["grade"] = grade(agg)
     return agg
 
 
@@ -201,6 +203,25 @@ def weak_percent(agg: dict) -> float:
     total = agg["total"] or 1
     counts = agg["assessment_counts"]
     return 100 * (counts.get("VERY WEAK", 0) + counts.get("WEAK", 0)) / total
+
+
+GRADE_THRESHOLDS = (("A", 90.0), ("B", 75.0), ("C", 60.0), ("D", 40.0))
+
+
+def grade(agg: dict) -> str:
+    """A quick A-F summary: mostly the share of strong passwords, averaged with the
+    policy pass rate when one was checked. A rough executive-summary number, not a
+    replacement for the detailed breakdown next to it."""
+    if not agg["total"]:
+        return "-"
+    score = 100 - weak_percent(agg)
+    pol = agg.get("policy")
+    if pol:
+        score = (score + pol["pass_percent"]) / 2
+    for letter, threshold in GRADE_THRESHOLDS:
+        if score >= threshold:
+            return letter
+    return "F"
 
 
 def compare_aggregates(old: dict, new: dict) -> dict:
@@ -239,9 +260,27 @@ def remediation_csv(agg: dict, policy: policy_mod.Policy) -> str:
     return buf.getvalue()
 
 
+def bulk_passwords_csv(passwords: list[str]) -> str:
+    """CSV of freshly generated passwords for provisioning new accounts (not a replacement
+    for an existing one): one row per password, with a blank-ish placeholder account name
+    for whoever is provisioning to fill in."""
+    import io
+
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["account", "new_password"])
+    for i, pw in enumerate(passwords, start=1):
+        w.writerow([f"new-account-{i}", pw])
+    return buf.getvalue()
+
+
+def _entry_suffix(entry: dict) -> str:
+    return " [no 2FA]" if entry.get("has_2fa") is False else ""
+
+
 def aggregate_text(agg: dict) -> str:
     lines = [BAR, f"{'BATCH AUDIT SUMMARY':^36}".rstrip(), BAR, "",
-             f"Passwords analysed: {agg['total']}",
+             f"Passwords analysed: {agg['total']}   Grade: {agg.get('grade', '-')}",
              f"Average length: {agg['average_length']}",
              f"Average estimated entropy: {agg['average_estimated_bits']} bits", "",
              "Assessments:"]
@@ -254,6 +293,9 @@ def aggregate_text(agg: dict) -> str:
               f"({100 * r.get('exact_duplicates', 0) / n:.1f}%)",
               f"  Near-copies of another password (same base word): {r.get('similar_to_another', 0)} "
               f"({100 * r.get('similar_to_another', 0) / n:.1f}%)"]
+    stale = agg.get("stale", {})
+    if stale.get("count"):
+        lines.append(f"  Not changed in over a year: {stale['count']} ({stale['percent']}%)")
     shared = r.get("shared_accounts", [])
     if shared:
         lines += ["", "Accounts that share the exact same password:"]
@@ -263,7 +305,7 @@ def aggregate_text(agg: dict) -> str:
     if worst:
         lines += ["", "Fix these first (weakest entries found):"]
         for w in worst:
-            lines.append(f"  [{w['assessment']}] {w['label']}: {_main_reason(w['kinds'])}")
+            lines.append(f"  [{w['assessment']}] {w['label']}: {_main_reason(w['kinds'])}{_entry_suffix(w)}")
     lines += ["", "Most common problems (share of passwords):"]
     for p in agg.get("most_common_problems", []):
         lines += [f"  {p['percent']:>5}%  {p['description']}", f"          Fix: {p['recommendation']}"]
@@ -286,6 +328,7 @@ def aggregate_csv(agg: dict) -> str:
     w = csv.writer(buf)
     w.writerow(["metric", "value"])
     w.writerow(["total", agg["total"]])
+    w.writerow(["grade", agg.get("grade", "-")])
     w.writerow(["average_length", agg["average_length"]])
     w.writerow(["average_estimated_bits", agg["average_estimated_bits"]])
     for lbl, c in agg["assessment_counts"].items():
@@ -293,10 +336,14 @@ def aggregate_csv(agg: dict) -> str:
     for key, value in agg.get("reuse", {}).items():
         if key != "shared_accounts":
             w.writerow([f"reuse_{key}", value])
+    stale = agg.get("stale", {})
+    if stale.get("count"):
+        w.writerow(["stale_count", stale["count"]])
+        w.writerow(["stale_percent", stale["percent"]])
     for i, g in enumerate(agg.get("reuse", {}).get("shared_accounts", []), start=1):
         w.writerow([f"shared_password_group_{i}", " / ".join(g["labels"])])
     for i, entry in enumerate(agg.get("worst_entries", []), start=1):
-        w.writerow([f"weakest_entry_{i}", f"[{entry['assessment']}] {entry['label']}"])
+        w.writerow([f"weakest_entry_{i}", f"[{entry['assessment']}] {entry['label']}{_entry_suffix(entry)}"])
     for p in agg.get("most_common_problems", []):
         w.writerow([f"problem_{p['kind']}_percent", p["percent"]])
     pol = agg.get("policy")
@@ -331,8 +378,11 @@ def aggregate_html(agg: dict) -> str:
                   + "".join(f"<li>{e(' / '.join(g['labels']))}</li>" for g in shared) + "</ul>") if shared else ""
     worst = agg.get("worst_entries", [])
     worst_html = ("<h2>Fix these first</h2><ul>"
-                 + "".join(f"<li><b>{e(w['label'])}</b> [{e(w['assessment'])}]: {e(_main_reason(w['kinds']))}</li>"
-                          for w in worst) + "</ul>") if worst else ""
+                 + "".join(f"<li><b>{e(w['label'])}</b> [{e(w['assessment'])}]: {e(_main_reason(w['kinds']))}"
+                          f"{e(_entry_suffix(w))}</li>" for w in worst) + "</ul>") if worst else ""
+    stale = agg.get("stale", {})
+    stale_html = (f"<p>Not changed in over a year: <b>{stale['count']:,}</b> ({stale['percent']}%)</p>"
+                 if stale.get("count") else "")
     pol = agg.get("policy")
     policy_html = ""
     if pol:
@@ -350,11 +400,12 @@ table{{border-collapse:collapse;width:100%}} td{{border-top:1px solid #ddd;paddi
 </style></head><body>
 <h1>Password audit summary</h1>
 <p>{agg['total']:,} passwords analysed &middot; average length {agg['average_length']} &middot;
-average estimated entropy {agg['average_estimated_bits']} bits</p>
+average estimated entropy {agg['average_estimated_bits']} bits &middot; Grade: <b>{e(str(agg.get('grade', '-')))}</b></p>
 <h2>Strength distribution</h2><table>{bars}</table>
 <h2>Reuse inside the dataset</h2>
 <p>Passwords used more than once: <b>{reuse.get('exact_duplicates', 0):,}</b> ({100 * reuse.get('exact_duplicates', 0) / total:.1f}%)<br>
 Near-copies of another password (same base word): <b>{reuse.get('similar_to_another', 0):,}</b> ({100 * reuse.get('similar_to_another', 0) / total:.1f}%)</p>
+{stale_html}
 <h2>Most common problems</h2><table>{probs}</table>
 {worst_html}
 {shared_html}
@@ -397,7 +448,9 @@ def to_friendly_text(a: Analysis, lang: str) -> str:
 def aggregate_friendly(agg: dict, lang: str) -> str:
     from .friendly import KEY, LEVELS
     total = agg["total"] or 1
-    lines = [BAR, f"{'CIPHERCHECK':^36}".rstrip(), BAR, "", t(lang, "au_total", n=f"{agg['total']:,}"), ""]
+    lines = [BAR, f"{'CIPHERCHECK':^36}".rstrip(), BAR, "",
+             t(lang, "au_total", n=f"{agg['total']:,}"),
+             t(lang, "au_grade", grade=agg.get("grade", "-")), ""]
     for lbl in LABEL_ORDER:
         level, _ = LEVELS[lbl]
         n = agg["assessment_counts"][lbl]
@@ -408,6 +461,9 @@ def aggregate_friendly(agg: dict, lang: str) -> str:
                    for key, field in (("au_dupes", "exact_duplicates"),
                                       ("au_similar", "similar_to_another"))
                    if reuse.get(field, 0)]
+    stale = agg.get("stale", {})
+    if stale.get("count"):
+        reuse_lines.append(" [-] " + t(lang, "au_stale", n=f"{stale['count']:,}", pct=f"{stale['percent']}"))
     if reuse_lines:
         lines += [""] + reuse_lines
     if agg["pattern_counts"]:
@@ -421,6 +477,7 @@ def aggregate_friendly(agg: dict, lang: str) -> str:
     if worst:
         lines += ["", t(lang, "au_fix_first")]
         lines += [f" [-] {w['label']}: {t(lang, 'p_' + KEY[k]) if (k := _first_kind(w['kinds'])) else ''}"
+                 f"{' (' + t(lang, 'au_no_2fa') + ')' if w.get('has_2fa') is False else ''}"
                  for w in worst]
     lines += ["", BAR]
     return "\n".join(lines)

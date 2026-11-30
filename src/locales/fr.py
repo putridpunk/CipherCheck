@@ -151,4 +151,12 @@ STRINGS = {
     "au_compare_need_first": "Fais d'abord un audit, puis compare-le à un autre fichier.",
     "au_remediation_btn": "EXPORTER LA LISTE DE CORRECTION",
     "au_no_remediation": "Aucune entrée faible identifiée (charge un CSV avec une colonne site/compte).",
+    "au_gen_bulk_btn": "GÉNÉRER DES MOTS DE PASSE EN LOT...",
+    "au_delete_source_btn": "SUPPRIMER LE FICHIER SOURCE EN TOUTE SÉCURITÉ",
+    "au_source_deleted": "Fichier source écrasé puis supprimé.",
+    "dlg_bulk_count": "Combien de mots de passe te faut-il ?",
+    "dlg_confirm_delete": "Ceci écrase puis supprime définitivement le fichier audité. Impossible à annuler. Continuer ?",
+    "au_grade": "Note : {grade}",
+    "au_stale": "Pas changé depuis plus d'un an : {n} ({pct}%)",
+    "au_no_2fa": "pas de 2FA",
 }

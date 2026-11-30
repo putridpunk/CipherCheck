@@ -150,4 +150,12 @@ STRINGS = {
     "au_compare_need_first": "请先运行一次检测，然后再与另一个文件比较。",
     "au_remediation_btn": "导出修复清单",
     "au_no_remediation": "没有已标注的弱密码条目（请加载含站点/账户列的 CSV）。",
+    "au_gen_bulk_btn": "批量生成密码...",
+    "au_delete_source_btn": "安全删除源文件",
+    "au_source_deleted": "源文件已覆盖并删除。",
+    "dlg_bulk_count": "你需要多少个密码？",
+    "dlg_confirm_delete": "这将覆盖并永久删除你检测过的文件。此操作无法撤销。要继续吗？",
+    "au_grade": "评级：{grade}",
+    "au_stale": "超过一年未更改：{n}（{pct}%）",
+    "au_no_2fa": "无 2FA",
 }

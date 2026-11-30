@@ -8,12 +8,13 @@ import sys
 from pathlib import Path
 
 from . import __version__, banned, hashes, history, report
+from . import secure_delete as secure_delete_mod
 from .analyzer import analyze
 from .audit import NoPasswordColumn, audit_file
 from .friendly import generate_passphrase
 from .i18n import LANGUAGES
 from .policy import PRESETS as POLICY_PRESETS
-from .policy import generate_compliant, load_file as load_policy_file
+from .policy import generate_bulk, generate_compliant, load_file as load_policy_file
 from .profile import load_profiles_file
 
 
@@ -40,6 +41,10 @@ def build_parser() -> argparse.ArgumentParser:
                      help="print a freshly generated password that satisfies a named policy "
                           f"({', '.join(sorted(POLICY_PRESETS))}) and exit; use with --policy-file "
                           "for a custom one")
+    src.add_argument("--generate-bulk", type=int, metavar="N",
+                     help="print N freshly generated passwords (one per line) that satisfy "
+                          "-P/--policy-file (or 'strong' if neither is given), for provisioning "
+                          "several new accounts at once; add -r PATH for a ready-to-fill-in CSV")
     p.add_argument("--lang", choices=sorted(LANGUAGES), metavar="CODE",
                    help="plain-language output in this language instead of the technical English "
                         f"report ({', '.join(sorted(LANGUAGES))}); also applies to TXT reports")
@@ -68,6 +73,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="batch mode: write a CSV with a freshly generated, policy-compliant "
                         "replacement password for each weakest labelled entry (needs a CSV with "
                         "a site/account column; uses -P/--policy-file, or 'strong' if neither is given)")
+    p.add_argument("--delete-source", action="store_true",
+                   help="batch mode: after a successful audit, overwrite -f's file with random "
+                        "bytes and delete it (best-effort; irreversible - only pass this if you "
+                        "mean it, e.g. a password-manager export you no longer need on disk)")
     p.add_argument("-r", "--report", type=Path, metavar="PATH", help="write a report to PATH")
     p.add_argument("--format", choices=sorted(set(report.RENDERERS) | set(report.AGG_RENDERERS)),
                    help="report format (default: from extension)")
@@ -146,6 +155,13 @@ def _batch(path: Path, args: argparse.Namespace) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 2
         print(f"Report written to {out}")
+    if args.delete_source:
+        try:
+            secure_delete_mod.secure_delete(path)
+        except OSError as exc:
+            print(f"error: could not delete {path}: {exc}", file=sys.stderr)
+            return 2
+        print(f"Deleted (overwritten first): {path}")
     return 0
 
 
@@ -184,6 +200,27 @@ def main(argv: list[str] | None = None) -> int:
                   f"(use one of {', '.join(sorted(POLICY_PRESETS))}, or --policy-file)", file=sys.stderr)
             return 2
         print(generate_compliant(policy))
+        return 0
+
+    if args.generate_bulk is not None:
+        if not 1 <= args.generate_bulk <= 1000:
+            print("error: --generate-bulk takes a count between 1 and 1000", file=sys.stderr)
+            return 2
+        try:
+            policy = _resolve_policy(args) or POLICY_PRESETS["strong"]
+        except (OSError, ValueError) as exc:
+            print(f"error: could not read the policy file: {exc}", file=sys.stderr)
+            return 2
+        passwords = generate_bulk(policy, args.generate_bulk)
+        if not args.quiet:
+            print("\n".join(passwords))
+        if args.report:
+            try:
+                args.report.write_text(report.bulk_passwords_csv(passwords), encoding="utf-8")
+            except OSError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 2
+            print(f"Report written to {args.report}", file=sys.stderr if args.quiet else sys.stdout)
         return 0
 
     if args.check_update:

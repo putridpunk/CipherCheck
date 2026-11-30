@@ -22,6 +22,7 @@ class Policy:
     min_bits: float = 40.0
     forbid_common: bool = True
     forbid_breached: bool = True
+    max_age_days: int | None = None  # None: no staleness rule (the default built-in policies have none)
 
 
 PRESETS: dict[str, Policy] = {
@@ -30,7 +31,7 @@ PRESETS: dict[str, Policy] = {
     "strong": Policy("strong", min_length=12, min_bits=60.0),
 }
 
-REASONS = ("too_short", "weak", "common", "breached")
+REASONS = ("too_short", "weak", "common", "breached", "stale")
 
 
 @dataclass
@@ -39,7 +40,10 @@ class PolicyResult:
     reasons: list[str] = field(default_factory=list)
 
 
-def evaluate(a: Analysis, policy: Policy) -> PolicyResult:
+def evaluate(a: Analysis, policy: Policy, age_days: int | None = None) -> PolicyResult:
+    """`age_days` (how long since the password was last changed) only matters when the
+    policy sets `max_age_days`, and only when it is actually known (e.g. from a CSV's
+    last-changed column); unknown age never fails a policy on its own."""
     reasons: list[str] = []
     if a.length < policy.min_length:
         reasons.append("too_short")
@@ -50,26 +54,33 @@ def evaluate(a: Analysis, policy: Policy) -> PolicyResult:
         reasons.append("common")
     if policy.forbid_breached and "breached" in kinds:
         reasons.append("breached")
+    if policy.max_age_days is not None and age_days is not None and age_days > policy.max_age_days:
+        reasons.append("stale")
     return PolicyResult(not reasons, reasons)
 
 
 def from_dict(data: dict, key: str = "custom") -> Policy:
     """Build a Policy from a plain dict (e.g. loaded from JSON); unknown keys are ignored."""
+    max_age = data.get("max_age_days")
     return Policy(
         key=str(data.get("key", key)) or key,
         min_length=int(data.get("min_length", 12)),
         min_bits=float(data.get("min_bits", 40.0)),
         forbid_common=bool(data.get("forbid_common", True)),
         forbid_breached=bool(data.get("forbid_breached", True)),
+        max_age_days=int(max_age) if max_age is not None else None,
     )
 
 
 def load_file(path: str | Path) -> Policy:
     """Load a custom policy from a small JSON file, e.g.:
 
-    {"key": "internal", "min_length": 14, "min_bits": 50, "forbid_common": true, "forbid_breached": true}
+    {"key": "internal", "min_length": 14, "min_bits": 50, "forbid_common": true,
+     "forbid_breached": true, "max_age_days": 365}
 
     Every field is optional; missing ones fall back to the same defaults as `Policy`.
+    `max_age_days` only has an effect when the audited file has a last-changed-date
+    column; a password whose age cannot be determined never fails on this alone.
     """
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(data, dict):
@@ -92,3 +103,9 @@ def generate_compliant(policy: Policy, max_attempts: int = 20) -> str:
             return password
         length += 4
     return password
+
+
+def generate_bulk(policy: Policy, count: int, max_attempts: int = 20) -> list[str]:
+    """`count` freshly generated, independent passwords, each satisfying `policy` - for
+    provisioning several new accounts at once rather than replacing an existing weak one."""
+    return [generate_compliant(policy, max_attempts) for _ in range(count)]

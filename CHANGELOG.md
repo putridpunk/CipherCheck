@@ -5,6 +5,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Secure deletion of the source file:** a *Delete source file securely* button (and `--delete-source` on the CLI) overwrites the audited file with random bytes and deletes it, after a confirmation in the app. Best-effort (modern SSDs and filesystems can still retain data), but much better than a plain delete, for a password-manager export you no longer need on disk.
+- **Audit grade:** every audit now also gets a quick A-F grade (mostly the share of strong passwords, averaged with the policy pass rate when one was checked), shown next to the password count and in every report format.
+- **2FA-aware prioritisation:** if the audited CSV has a column indicating two-factor/TOTP status, a weak entry confirmed to have none is now prioritised in "fix these first" over an equally weak one that does, and marked "no 2FA".
+- **Bulk password provisioning:** a *Generate bulk passwords* button (and `--generate-bulk N`) creates several freshly generated, policy-compliant passwords at once, exported as a ready-to-fill-in CSV, for provisioning new accounts rather than replacing an existing weak one.
+- **Password staleness:** if the audited CSV has a last-changed-date column, the dashboard now reports how many passwords have not been changed in over a year, and a custom policy's new `max_age_days` field can fail a password on this alone (only when the age is actually known).
+
 ## [0.9.0] - 2026-11-27
 
 ### Added

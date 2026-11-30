@@ -154,4 +154,12 @@ STRINGS = {
     "au_compare_need_first": "Run an audit first, then compare another file against it.",
     "au_remediation_btn": "EXPORT REMEDIATION LIST",
     "au_no_remediation": "No weak, labelled entries to list (load a CSV with a site/account column).",
+    "au_gen_bulk_btn": "GENERATE BULK PASSWORDS...",
+    "au_delete_source_btn": "DELETE SOURCE FILE SECURELY",
+    "au_source_deleted": "Source file overwritten and deleted.",
+    "dlg_bulk_count": "How many passwords do you need?",
+    "dlg_confirm_delete": "This overwrites and permanently deletes the file you audited. This cannot be undone. Continue?",
+    "au_grade": "Grade: {grade}",
+    "au_stale": "Not changed in over a year: {n} ({pct}%)",
+    "au_no_2fa": "no 2FA",
 }

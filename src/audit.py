@@ -11,7 +11,9 @@ that looks like a site/account name, that (never the password itself) is kept al
 the weakest entries and alongside groups of accounts that share a password, so the
 dashboard can say *which* accounts to fix, not just how many; it is also used, if a
 per-account profiles file was given, to flag a password built from that one account's
-own personal information.
+own personal information. A column that looks like a two-factor/TOTP flag raises the
+priority of a weak entry that does not have it; a column that looks like a last-changed
+date flags a password that has gone stale, independent of its strength.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import policy as policy_mod
@@ -36,13 +39,19 @@ SMALL_FILE_BYTES = 256 * 1024  # below this, starting worker processes costs mor
 MAX_LABEL_LENGTH = 80
 MAX_WORST_ENTRIES = 15
 DELIMITED_SUFFIXES = (".csv", ".tsv")
+STALE_DAYS_DEFAULT = 365  # independent of any policy: just a dashboard statistic
 # Only these are worth flagging as "fix this first"; STRONG/VERY STRONG never are.
 WORST_LABELS = ("VERY WEAK", "WEAK", "MODERATE")
 _WORST_ORDER = {lbl: i for i, lbl in enumerate(WORST_LABELS)}
+_FALSY_2FA = {"", "0", "false", "no", "off", "none", "disabled"}
+_DATE_FORMATS = ("%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M:%S",
+                "%Y-%m-%d", "%Y/%m/%d", "%m/%d/%Y", "%d/%m/%Y")
 
 # Column names (lower-case) a password-manager export is likely to use.
 PASSWORD_HEADERS = ("password", "login_password", "pass", "pwd", "passwd")
 LABEL_HEADERS = ("name", "site", "url", "login_uri", "title", "hostname", "domain", "account")
+TWOFA_HEADERS = ("totp", "login_totp", "2fa", "mfa", "otp", "otp_secret")
+DATE_HEADERS = ("last_modified", "modified", "updated", "changed", "password_changed", "last_changed")
 
 # progress(lines_done, fraction_of_file_read)
 Progress = Callable[[int, float], None]
@@ -54,12 +63,25 @@ class NoPasswordColumn(ValueError):
 
 
 @dataclass(frozen=True)
+class RowInfo:
+    """Everything a CSV/TSV row's *other* columns can tell us (never the password itself)."""
+
+    label: str | None = None
+    has_2fa: bool | None = None
+    age_days: int | None = None
+
+
+EMPTY_ROW_INFO = RowInfo()
+
+
+@dataclass(frozen=True)
 class WorstEntry:
     """One weak entry worth fixing first: the (non-secret) label and why, never the password."""
 
     label: str
     assessment: str
     kinds: tuple[str, ...]
+    has_2fa: bool | None = None
 
 
 class WorstTracker:
@@ -68,12 +90,14 @@ class WorstTracker:
     def __init__(self) -> None:
         self.entries: list[WorstEntry] = []
 
-    def add(self, label: str, assessment: str, kinds: list[str]) -> None:
+    def add(self, label: str, assessment: str, kinds: list[str], has_2fa: bool | None = None) -> None:
         if assessment in _WORST_ORDER:
-            self.entries.append(WorstEntry(label[:MAX_LABEL_LENGTH], assessment, tuple(kinds)))
+            self.entries.append(WorstEntry(label[:MAX_LABEL_LENGTH], assessment, tuple(kinds), has_2fa))
 
     def trim(self, n: int = MAX_WORST_ENTRIES) -> None:
-        self.entries.sort(key=lambda e: (_WORST_ORDER[e.assessment], -len(e.kinds)))
+        # Among entries of the same severity, one confirmed to have no 2FA is worth fixing first.
+        self.entries.sort(key=lambda e: (_WORST_ORDER[e.assessment], 0 if e.has_2fa is False else 1,
+                                        -len(e.kinds)))
         del self.entries[n:]
 
     def merge(self, other: "WorstTracker") -> None:
@@ -82,7 +106,8 @@ class WorstTracker:
 
     def summary(self, n: int = MAX_WORST_ENTRIES) -> list[dict]:
         self.trim(n)
-        return [{"label": e.label, "assessment": e.assessment, "kinds": list(e.kinds)} for e in self.entries]
+        return [{"label": e.label, "assessment": e.assessment, "kinds": list(e.kinds), "has_2fa": e.has_2fa}
+                for e in self.entries]
 
 
 @dataclass
@@ -96,6 +121,7 @@ class ChunkStats:
     length: int
     reuse: ReuseTracker
     worst: WorstTracker
+    stale: int = 0
     policy_passed: int = 0
     policy_failed: int = 0
     policy_reasons: Counter = field(default_factory=Counter)
@@ -108,6 +134,7 @@ class ChunkStats:
         self.length += other.length
         self.reuse.merge(other.reuse)
         self.worst.merge(other.worst)
+        self.stale += other.stale
         self.policy_passed += other.policy_passed
         self.policy_failed += other.policy_failed
         self.policy_reasons.update(other.policy_reasons)
@@ -117,26 +144,28 @@ def _empty_stats() -> ChunkStats:
     return ChunkStats(0, Counter(), Counter(), 0.0, 0, ReuseTracker(), WorstTracker())
 
 
-def analyze_chunk(lines: list[tuple[bytes, str | None]], policy: policy_mod.Policy | None = None,
+def analyze_chunk(lines: list[tuple[bytes, RowInfo]], policy: policy_mod.Policy | None = None,
                   banned: list[str] | None = None, profiles: Profiles | None = None) -> ChunkStats:
-    """Analyse raw (password line, optional label) pairs. Module-level so workers can import it."""
+    """Analyse raw (password line, row info) pairs. Module-level so workers can import it."""
     stats = _empty_stats()
-    for raw, label in lines:
+    for raw, info in lines:
         pw = raw.rstrip(b"\r\n").decode("utf-8", "replace")
         if not pw:
             continue
-        own_profile = profiles.get(label) if profiles and label else None
+        own_profile = profiles.get(info.label) if profiles and info.label else None
         a = analyze(pw, profile=own_profile, banned=banned)
         stats.n += 1
         stats.labels[a.label] += 1
         stats.kinds.update(a.pattern_kinds)
         stats.bits += a.estimated_bits
         stats.length += a.length
-        stats.reuse.add(pw, label)
-        if label:
-            stats.worst.add(label, a.label, a.pattern_kinds)
+        stats.reuse.add(pw, info.label)
+        if info.label:
+            stats.worst.add(info.label, a.label, a.pattern_kinds, info.has_2fa)
+        if info.age_days is not None and info.age_days > STALE_DAYS_DEFAULT:
+            stats.stale += 1
         if policy is not None:
-            result = policy_mod.evaluate(a, policy)
+            result = policy_mod.evaluate(a, policy, info.age_days)
             if result.passed:
                 stats.policy_passed += 1
             else:
@@ -146,13 +175,15 @@ def analyze_chunk(lines: list[tuple[bytes, str | None]], policy: policy_mod.Poli
     return stats
 
 
-def _best_column(header: list[str], names: tuple[str, ...], contains: tuple[str, ...]) -> int | None:
+def _best_column(header: list[str], names: tuple[str, ...], contains: tuple[str, ...],
+                 taken: set[int] | None = None) -> int | None:
+    taken = taken or set()
     lower = [h.strip().lower() for h in header]
     for name in names:
-        if name in lower:
+        if name in lower and lower.index(name) not in taken:
             return lower.index(name)
     for i, h in enumerate(lower):
-        if any(c in h for c in contains):
+        if i not in taken and any(c in h for c in contains):
             return i
     return None
 
@@ -162,10 +193,54 @@ def _password_column(header: list[str]) -> int | None:
     return _best_column(header, PASSWORD_HEADERS, ("password", "pass", "pwd"))
 
 
-def _label_column(header: list[str], password_col: int) -> int | None:
-    """Index of a column that looks like a site/account name, if any (never the password one)."""
-    col = _best_column(header, LABEL_HEADERS, ("name", "site", "url", "uri", "title", "host", "domain"))
-    return col if col is not None and col != password_col else None
+@dataclass(frozen=True)
+class Columns:
+    """Which column of a CSV/TSV row is which (indexes), beyond the password itself."""
+
+    password: int
+    label: int | None = None
+    twofa: int | None = None
+    date: int | None = None
+
+
+def _detect_columns(header: list[str]) -> Columns:
+    password = _password_column(header)
+    if password is None:
+        raise NoPasswordColumn("no password-like column found in the header")
+    taken = {password}
+    label = _best_column(header, LABEL_HEADERS, ("name", "site", "url", "uri", "title", "host", "domain"), taken)
+    if label is not None:
+        taken.add(label)
+    twofa = _best_column(header, TWOFA_HEADERS, ("totp", "2fa", "mfa", "otp"), taken)
+    if twofa is not None:
+        taken.add(twofa)
+    date = _best_column(header, DATE_HEADERS, ("modified", "updated", "changed", "date"), taken)
+    return Columns(password, label, twofa, date)
+
+
+def _parse_2fa(value: str) -> bool:
+    return value.strip().lower() not in _FALSY_2FA
+
+
+def _parse_age_days(value: str, now: datetime) -> int | None:
+    value = value.strip()
+    if not value:
+        return None
+    for fmt in _DATE_FORMATS:
+        try:
+            dt = datetime.strptime(value, fmt)
+        except ValueError:
+            continue
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return max((now - dt).days, 0)
+    try:  # a handful of other ISO 8601 variants strptime doesn't cover
+        dt = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return max((now - dt).days, 0)
 
 
 def _dialect(path: Path) -> type[csv.Dialect] | csv.Dialect:
@@ -180,21 +255,18 @@ def _dialect(path: Path) -> type[csv.Dialect] | csv.Dialect:
         return csv.excel  # comma: the common default, and a reasonable fallback
 
 
-def _csv_columns(path: Path, dialect: type[csv.Dialect] | csv.Dialect) -> tuple[int, int | None]:
+def _csv_columns(path: Path, dialect: type[csv.Dialect] | csv.Dialect) -> Columns:
     with path.open("r", encoding="utf-8-sig", newline="") as fh:
         try:
             header = next(csv.reader(fh, dialect))
         except StopIteration:
             raise NoPasswordColumn("the file is empty") from None
-        col = _password_column(header)
-        if col is None:
-            raise NoPasswordColumn("no password-like column found in the header")
-        return col, _label_column(header, col)
+        return _detect_columns(header)
 
 
-def _csv_lines(path: Path, col: int, label_col: int | None,
-               dialect: type[csv.Dialect] | csv.Dialect) -> Iterator[tuple[bytes, str | None, int]]:
-    """Yield (password line, label, bytes consumed so far) for one column.
+def _csv_lines(path: Path, cols: Columns, dialect: type[csv.Dialect] | csv.Dialect,
+               now: datetime) -> Iterator[tuple[bytes, RowInfo, int]]:
+    """Yield (password line, row info, bytes consumed so far) for one column.
 
     `fh.tell()` cannot be used here (Python disallows it once a text file has been
     iterated), so progress is an estimate based on each row's own size; it is clamped
@@ -206,31 +278,36 @@ def _csv_lines(path: Path, col: int, label_col: int | None,
         next(reader, None)  # header, already used to pick the columns
         for row in reader:
             consumed += len(",".join(row).encode("utf-8", "replace")) + 2
-            if col < len(row) and row[col]:
-                label = row[label_col].strip() if label_col is not None and label_col < len(row) else None
-                yield row[col].encode("utf-8", "replace") + b"\n", label or None, consumed
+            if cols.password < len(row) and row[cols.password]:
+                label = row[cols.label].strip() if cols.label is not None and cols.label < len(row) else None
+                has_2fa = (_parse_2fa(row[cols.twofa])
+                          if cols.twofa is not None and cols.twofa < len(row) else None)
+                age_days = (_parse_age_days(row[cols.date], now)
+                           if cols.date is not None and cols.date < len(row) else None)
+                info = RowInfo(label or None, has_2fa, age_days)
+                yield row[cols.password].encode("utf-8", "replace") + b"\n", info, consumed
 
 
-def _raw_lines(path: Path) -> Iterator[tuple[bytes, None, int]]:
+def _raw_lines(path: Path) -> Iterator[tuple[bytes, RowInfo, int]]:
     done = 0
     with path.open("rb") as fh:
         for line in fh:
             done += len(line)
-            yield line, None, done
+            yield line, EMPTY_ROW_INFO, done
 
 
-def _chunks(path: Path, chunk_lines: int, csv_cols: tuple[int, int | None] | None,
-           dialect: type[csv.Dialect] | csv.Dialect | None):
-    """Yield (lines, bytes_consumed_so_far); each line is (password_bytes, label_or_none)."""
-    if csv_cols is not None:
-        assert dialect is not None  # always given together with csv_cols
-        source = _csv_lines(path, *csv_cols, dialect)
+def _chunks(path: Path, chunk_lines: int, cols: Columns | None,
+           dialect: type[csv.Dialect] | csv.Dialect | None, now: datetime):
+    """Yield (lines, bytes_consumed_so_far); each line is (password_bytes, RowInfo)."""
+    if cols is not None:
+        assert dialect is not None  # always given together with cols
+        source = _csv_lines(path, cols, dialect, now)
     else:
         source = _raw_lines(path)
-    batch: list[tuple[bytes, str | None]] = []
+    batch: list[tuple[bytes, RowInfo]] = []
     consumed = 0
-    for line, label, done in source:
-        batch.append((line, label))
+    for line, info, done in source:
+        batch.append((line, info))
         consumed = done
         if len(batch) >= chunk_lines:
             yield batch, consumed
@@ -251,7 +328,9 @@ def audit_file(path: str | Path, *, workers: int | None = None, progress: Progre
     password column is detected from the header; raises NoPasswordColumn if none is found).
     A site/account-name column, if found, is used only to name the weakest entries, accounts
     that share a password, and (with `profiles`) which account's own information a password
-    contains - the password itself is never kept or returned.
+    contains; a two-factor column raises a weak entry's priority if it is confirmed absent; a
+    last-changed-date column flags a stale password - the password itself is never kept or
+    returned.
 
     `banned` flags organisation-specific terms (e.g. its name) in every password; `profiles`
     maps an account/site label to that one account's own personal terms (name, birth date,
@@ -264,7 +343,8 @@ def audit_file(path: str | Path, *, workers: int | None = None, progress: Progre
     size = max(path.stat().st_size, 1)
     is_delimited = path.suffix.lower() in DELIMITED_SUFFIXES
     dialect = _dialect(path) if is_delimited else None
-    csv_cols = _csv_columns(path, dialect) if dialect is not None else None
+    cols = _csv_columns(path, dialect) if dialect is not None else None
+    now = datetime.now(timezone.utc)
     if workers is None:
         workers = 1 if size < SMALL_FILE_BYTES else default_workers()
     total = _empty_stats()
@@ -274,7 +354,7 @@ def audit_file(path: str | Path, *, workers: int | None = None, progress: Progre
             progress(total.n, min(consumed / size, 1.0))
 
     if workers <= 1:
-        for lines, consumed in _chunks(path, chunk_lines, csv_cols, dialect):
+        for lines, consumed in _chunks(path, chunk_lines, cols, dialect, now):
             if cancel and cancel.is_set():
                 return None
             total.merge(analyze_chunk(lines, policy, banned, profiles))
@@ -294,7 +374,7 @@ def audit_file(path: str | Path, *, workers: int | None = None, progress: Progre
                     report_progress(consumed)
                 return not (cancel and cancel.is_set())
 
-            for lines, consumed in _chunks(path, chunk_lines, csv_cols, dialect):
+            for lines, consumed in _chunks(path, chunk_lines, cols, dialect, now):
                 if cancel and cancel.is_set():
                     break
                 pending[pool.submit(analyze_chunk, lines, policy, banned, profiles)] = consumed
@@ -316,7 +396,8 @@ def audit_file(path: str | Path, *, workers: int | None = None, progress: Progre
             "reasons": dict(total.policy_reasons),
         }
     return report.aggregate_counts(total.n, total.labels, total.kinds, total.bits, total.length,
-                                   total.reuse.summary(), policy_result, total.worst.summary())
+                                   total.reuse.summary(), policy_result, total.worst.summary(),
+                                   total.stale)
 
 
 __all__ = ["audit_file", "default_workers", "NoPasswordColumn"]

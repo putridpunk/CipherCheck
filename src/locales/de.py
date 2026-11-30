@@ -151,4 +151,12 @@ STRINGS = {
     "au_compare_need_first": "Führe zuerst eine Prüfung durch, dann vergleiche eine weitere Datei damit.",
     "au_remediation_btn": "BEHEBUNGSLISTE EXPORTIEREN",
     "au_no_remediation": "Keine schwachen, benannten Einträge (lade eine CSV mit einer Site-/Konto-Spalte).",
+    "au_gen_bulk_btn": "PASSWÖRTER IM STAPEL ERZEUGEN...",
+    "au_delete_source_btn": "QUELLDATEI SICHER LÖSCHEN",
+    "au_source_deleted": "Quelldatei überschrieben und gelöscht.",
+    "dlg_bulk_count": "Wie viele Passwörter brauchst du?",
+    "dlg_confirm_delete": "Dies überschreibt und löscht die geprüfte Datei endgültig. Das kann nicht rückgängig gemacht werden. Fortfahren?",
+    "au_grade": "Note: {grade}",
+    "au_stale": "Seit über einem Jahr nicht geändert: {n} ({pct}%)",
+    "au_no_2fa": "kein 2FA",
 }

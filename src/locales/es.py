@@ -151,4 +151,12 @@ STRINGS = {
     "au_compare_need_first": "Haz primero una auditoría, luego compara otro archivo con ella.",
     "au_remediation_btn": "EXPORTAR LISTA DE CORRECCIÓN",
     "au_no_remediation": "No hay entradas débiles identificadas (carga un CSV con una columna de sitio/cuenta).",
+    "au_gen_bulk_btn": "GENERAR CONTRASEÑAS EN LOTE...",
+    "au_delete_source_btn": "BORRAR ARCHIVO DE ORIGEN DE FORMA SEGURA",
+    "au_source_deleted": "Archivo de origen sobrescrito y borrado.",
+    "dlg_bulk_count": "¿Cuántas contraseñas necesitas?",
+    "dlg_confirm_delete": "Esto sobrescribe y borra permanentemente el archivo que auditaste. No se puede deshacer. ¿Continuar?",
+    "au_grade": "Nota: {grade}",
+    "au_stale": "Sin cambios desde hace más de un año: {n} ({pct}%)",
+    "au_no_2fa": "sin 2FA",
 }

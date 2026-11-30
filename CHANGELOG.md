@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-11-30
+
 ### Added
 - **CI/CD exit codes:** `--fail-under-grade LETTER` and `--fail-if-policy-fails` make the CLI exit with status 1 (after every report/export still runs) when an audit is below a grade or a policy found a failure, so a pipeline can gate on it.
 - **A local policy library:** `--save-policy NAME` (with `--policy-file`), `--list-policies` and `--delete-policy` save a custom policy once, by name, so `-P NAME` works anywhere afterwards without the file; a *Save current policy...* button does the same in the Audit tab.
@@ -155,7 +157,8 @@ so this tag simply marks that the project is considered stable for everyday use.
 ### Added
 - First release: entropy estimation, pattern and dictionary detection, plain-language desktop app in 9 languages (Matrix theme), command-line tool, TXT / JSON / HTML reports.
 
-[Unreleased]: https://github.com/putridpunk/CipherCheck/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/putridpunk/CipherCheck/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/putridpunk/CipherCheck/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/putridpunk/CipherCheck/compare/v0.9.0...v1.0.0
 [0.9.0]: https://github.com/putridpunk/CipherCheck/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/putridpunk/CipherCheck/compare/v0.7.0...v0.8.0
